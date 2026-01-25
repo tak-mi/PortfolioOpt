@@ -1,10 +1,10 @@
 {
   "files": {
-    "main.js": "/PortfolioOpt/static/js/main.2d9c0c52.js",
+    "main.js": "/PortfolioOpt/static/js/main.f1eac24a.js",
     "index.html": "/PortfolioOpt/index.html",
-    "main.2d9c0c52.js.map": "/PortfolioOpt/static/js/main.2d9c0c52.js.map"
+    "main.f1eac24a.js.map": "/PortfolioOpt/static/js/main.f1eac24a.js.map"
   },
   "entrypoints": [
-    "static/js/main.2d9c0c52.js"
+    "static/js/main.f1eac24a.js"
   ]
 }
