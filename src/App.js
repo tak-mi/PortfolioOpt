@@ -33,12 +33,12 @@ const ASSET_GROUPS = {
   },
   metals: {
     title: "貴金属",
-    color: "#cbd5e1", // Gray
+    color: "#cbd5e1", // Silver/Gray
     ids: ["Gold", "Silver", "Copper", "Platinum", "Palladium"]
   },
   crypto: {
     title: "暗号資産",
-    color: "#f7931a", // bitcoin Orange
+    color: "#f7931a", // Orange
     ids: ["BTC_JPY"]
   }
 };
@@ -46,6 +46,15 @@ const ASSET_GROUPS = {
 const App = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  
+  // 画面サイズ検知用 (スマホかどうか)
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   
   // データ保持
   const [marketData, setMarketData] = useState({
@@ -57,7 +66,7 @@ const App = () => {
   // ユーザー操作 State
   const [userWeights, setUserWeights] = useState({});
   const [enabledAssets, setEnabledAssets] = useState(new Set());
-  const [targetReturn, setTargetReturn] = useState(5.0);
+  const [targetReturn, setTargetReturn] = useState(10.0);
 
   // --- 1. データ取得と初期設定 ---
   useEffect(() => {
@@ -73,14 +82,11 @@ const App = () => {
           tickersOrder: data.tickers_order
         });
         
-        // 初期ターゲット資産 (GPIF風の4資産)
+        // 初期設定: 4資産均等
         const targetAssets = ["Stock_JP", "Stock_Global", "Bond_JP", "Bond_Global"];
-        
-        // 1. 指定した4つだけを「有効(チェック済み)」にする
         const initialEnabled = new Set(targetAssets);
         setEnabledAssets(initialEnabled);
         
-        // 2. 指定した4つに「25%ずつ」配分し、他は0にする
         const initialWeights = {};
         data.assets.forEach(a => {
           if (targetAssets.includes(a.name)) {
@@ -135,7 +141,7 @@ const App = () => {
     const activeTickers = marketData.tickersOrder.filter(name => enabledAssets.has(name));
     if (activeTickers.length === 0) return [];
 
-    // 1. 各資産単独（100%）
+    // 1. 各資産単独
     activeTickers.forEach(name => {
       let singleWeights = {};
       activeTickers.forEach(t => {
@@ -145,8 +151,8 @@ const App = () => {
       points.push({ ...stats, weights: singleWeights });
     });
 
-    // 2. ランダムシミュレーション (描画用)
-    for (let i = 0; i < 200; i++) {
+    // 2. ランダムシミュレーション
+    for (let i = 0; i < 500; i++) {
       let randomWeights = {};
       let wList = Array.from({ length: activeTickers.length }, () => Math.random());
       const total = wList.reduce((a, b) => a + b, 0);
@@ -159,106 +165,60 @@ const App = () => {
     return points;
   }, [marketData, enabledAssets, loading]);
 
-// --- 4. 最適化ソルバー ---
+  // --- 4. 最適化ソルバー ---
   const solveOptimalPortfolio = (targetReturnPercent) => {
     const activeTickers = marketData.tickersOrder.filter(name => enabledAssets.has(name));
     if (activeTickers.length === 0) return null;
-    
     const numAssets = activeTickers.length;
     let candidates = [];
 
-    // 4資産以下なら全探索 (Grid Search)
+    // ★ 4資産以下なら全探索 (Grid Search)
     if (numAssets <= 4) {
-      
       if (numAssets === 1) {
-        // 1資産
-        const w = {};
-        w[activeTickers[0]] = 100;
-        candidates.push(w);
-
+        const w = {}; w[activeTickers[0]] = 100; candidates.push(w);
       } else if (numAssets === 2) {
-        // 2資産ループ
         for (let i = 0; i <= 100; i++) {
-          const w = {};
-          w[activeTickers[0]] = i;
-          w[activeTickers[1]] = 100 - i;
-          candidates.push(w);
+          const w = {}; w[activeTickers[0]] = i; w[activeTickers[1]] = 100 - i; candidates.push(w);
         }
-
       } else if (numAssets === 3) {
-        // 3資産ループ
         for (let i = 0; i <= 100; i++) {
           for (let j = 0; j <= 100 - i; j++) {
-            const w = {};
-            w[activeTickers[0]] = i;
-            w[activeTickers[1]] = j;
-            w[activeTickers[2]] = 100 - i - j;
-            candidates.push(w);
+            const w = {}; w[activeTickers[0]] = i; w[activeTickers[1]] = j; w[activeTickers[2]] = 100 - i - j; candidates.push(w);
           }
         }
-
       } else if (numAssets === 4) {
-        // 4資産ループ
         for (let i = 0; i <= 100; i++) {
           for (let j = 0; j <= 100 - i; j++) {
             for (let k = 0; k <= 100 - i - j; k++) {
-              const w = {};
-              w[activeTickers[0]] = i;
-              w[activeTickers[1]] = j;
-              w[activeTickers[2]] = k;
-              w[activeTickers[3]] = 100 - i - j - k;
-              candidates.push(w);
+              const w = {}; w[activeTickers[0]] = i; w[activeTickers[1]] = j; w[activeTickers[2]] = k; w[activeTickers[3]] = 100 - i - j - k; candidates.push(w);
             }
           }
         }
       }
-      
     } else {
-      // ★ 5資産以上ならモンテカルロ探索
+      // 5資産以上 (モンテカルロ)
       // 1. 完全ランダム
       for (let i = 0; i < 20000; i++) {
-        let weights = {};
-        let total = 0;
-        activeTickers.forEach(name => {
-          const val = Math.random();
-          weights[name] = val;
-          total += val;
-        });
-        activeTickers.forEach(name => weights[name] = (weights[name] / total) * 100);
-        candidates.push(weights);
+        let w = {}, t = 0; activeTickers.forEach(n => { let v = Math.random(); w[n] = v; t += v; });
+        activeTickers.forEach(n => w[n] = (w[n]/t)*100); candidates.push(w);
       }
       // 2. 一点集中
-      activeTickers.forEach(focusTicker => {
+      activeTickers.forEach(ft => {
         for (let i = 0; i < 2000; i++) {
-          let weights = {};
-          let total = 0;
-          activeTickers.forEach(name => {
-            const val = (name === focusTicker) ? 50 + Math.random() * 50 : Math.random() * 10;
-            weights[name] = val;
-            total += val;
-          });
-          activeTickers.forEach(name => weights[name] = (weights[name] / total) * 100);
-          candidates.push(weights);
+          let w = {}, t = 0; activeTickers.forEach(n => { let v = (n === ft) ? 50 + Math.random()*50 : Math.random()*10; w[n] = v; t += v; });
+          activeTickers.forEach(n => w[n] = (w[n]/t)*100); candidates.push(w);
         }
       });
       // 3. 2資産ブレンド
       for (let i = 0; i < numAssets; i++) {
         for (let j = i + 1; j < numAssets; j++) {
-          const nameA = activeTickers[i];
-          const nameB = activeTickers[j];
           for (let k = 0; k < 500; k++) {
-            let weights = {};
-            activeTickers.forEach(t => weights[t] = 0);
-            const ratio = Math.random();
-            weights[nameA] = ratio * 100;
-            weights[nameB] = (1 - ratio) * 100;
-            candidates.push(weights);
+            let w = {}; activeTickers.forEach(t => w[t]=0); const r = Math.random(); w[activeTickers[i]] = r*100; w[activeTickers[j]] = (1-r)*100; candidates.push(w);
           }
         }
       }
     }
 
-    // --- 共通: ベストな解を選定 ---
     let bestWeights = null;
     let minRisk = Infinity;
     const threshold = targetReturnPercent - 0.2;
@@ -283,40 +243,24 @@ const App = () => {
         }
       });
     }
-
     return bestWeights;
   };
 
   const handleOptimize = () => {
     const activeAssets = marketData.assets.filter(a => enabledAssets.has(a.name));
     if (activeAssets.length === 0) return;
-
     const maxPossibleReturn = Math.max(...activeAssets.map(a => a.return)) * 100;
     
     let target = targetReturn;
-    if (targetReturn > maxPossibleReturn) {
-      if (targetReturn > maxPossibleReturn + 0.5) {
-        alert(`目標リターンが高すぎます。\n現在の選択資産での最大リターンは ${maxPossibleReturn.toFixed(2)}% です。`);
-        return;
-      }
-      target = maxPossibleReturn;
-    }
+    if (targetReturn > maxPossibleReturn) target = maxPossibleReturn;
 
     const bestWeights = solveOptimalPortfolio(target);
-    
     if (bestWeights) {
-      // 0.1%未満は0にする
-      Object.keys(bestWeights).forEach(key => {
-        if (bestWeights[key] < 0.1) bestWeights[key] = 0;
-      });
-      // 合計補正
+      Object.keys(bestWeights).forEach(key => { if (bestWeights[key] < 0.1) bestWeights[key] = 0; });
       const total = Object.values(bestWeights).reduce((a, b) => a + b, 0);
       if (Math.abs(total - 100) > 1) {
-         Object.keys(bestWeights).forEach(key => {
-           bestWeights[key] = (bestWeights[key] / total) * 100;
-         });
+         Object.keys(bestWeights).forEach(key => bestWeights[key] = (bestWeights[key] / total) * 100);
       }
-      
       setUserWeights(prev => {
         const next = { ...prev };
         marketData.tickersOrder.forEach(name => next[name] = 0);
@@ -328,7 +272,6 @@ const App = () => {
     }
   };
 
-  // --- UI操作ハンドラ ---
   const handleWeightChange = (name, val) => {
     const value = parseFloat(val);
     if (isNaN(value) || value < 0) return;
@@ -347,27 +290,18 @@ const App = () => {
     setEnabledAssets(newEnabled);
   };
 
-  // セクション一括切り替え
   const toggleGroup = (groupIds, isChecked) => {
     const newEnabled = new Set(enabledAssets);
+    let newWeights = { ...userWeights };
     groupIds.forEach(id => {
       if (isChecked) {
         newEnabled.add(id);
-        if ((userWeights[id] || 0) === 0) {
-
-        }
+        if (!newWeights[id]) newWeights[id] = 5;
       } else {
         newEnabled.delete(id);
+        newWeights[id] = 0;
       }
     });
-    
-    // OFFにしたもののウェイトを0にする
-    const newWeights = { ...userWeights };
-    groupIds.forEach(id => {
-      if (!isChecked) newWeights[id] = 0;
-      else if (isChecked && !newWeights[id]) newWeights[id] = 5;
-    });
-    
     setEnabledAssets(newEnabled);
     setUserWeights(newWeights);
   };
@@ -376,16 +310,10 @@ const App = () => {
     const total = Object.entries(userWeights)
       .filter(([name]) => enabledAssets.has(name))
       .reduce((sum, [_, val]) => sum + val, 0);
-      
     if (total === 0) return;
-
     const newWeights = {};
     Object.keys(userWeights).forEach(name => {
-      if (enabledAssets.has(name)) {
-        newWeights[name] = (userWeights[name] / total) * 100;
-      } else {
-        newWeights[name] = 0;
-      }
+      newWeights[name] = enabledAssets.has(name) ? (userWeights[name] / total) * 100 : 0;
     });
     setUserWeights(newWeights);
   };
@@ -396,11 +324,11 @@ const App = () => {
   return (
     <div style={styles.container}>
       <header style={styles.header}>
-        <h1 style={styles.title}>MPT Asset Allocation Visualizer</h1>
+        <h1 style={styles.title}>MPT Asset Alocation Visualizer</h1>
         <p style={styles.subtitle}>現代ポートフォリオ理論に基づく資産配分・効率的フロンティア分析ツール</p>
       </header>
 
-      {/* 統計情報 (ポートフォリオ全体) */}
+      {/* 統計情報 */}
       <div style={styles.statsGrid}>
         <StatBox label="期待リターン (年率)" value={currentPortfolio.return} color="#60a5fa" />
         <StatBox label="リスク (標準偏差)" value={currentPortfolio.risk} color="#f59e0b" />
@@ -410,7 +338,6 @@ const App = () => {
       <div style={styles.mainGrid}>
         {/* 左: コントロールパネル */}
         <div style={styles.controlPanel}>
-          
           <div style={styles.optimizeSection}>
             <h3 style={styles.sectionTitle}>目標リターンから最適化</h3>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -438,12 +365,10 @@ const App = () => {
 
           <div style={styles.assetsContainer}>
             {Object.entries(ASSET_GROUPS).map(([key, group]) => {
-              // グループ内の全アセットがONかどうかチェック
               const allChecked = group.ids.every(id => enabledAssets.has(id));
               
               return (
                 <div key={key} style={{ marginBottom: '1.5rem' }}>
-                  {/* セクションヘッダー */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', borderBottom: `1px solid ${group.color}40`, paddingBottom: '0.25rem' }}>
                     <input 
                       type="checkbox"
@@ -451,21 +376,28 @@ const App = () => {
                       onChange={(e) => toggleGroup(group.ids, e.target.checked)}
                       style={{ accentColor: group.color, cursor: 'pointer' }}
                     />
-                    <h4 style={{ color: group.color, margin: 0 }}>
-                      {group.title}
-                    </h4>
+                    <h4 style={{ color: group.color, margin: 0 }}>{group.title}</h4>
                   </div>
                   
                   {group.ids.map(assetId => {
                     const asset = marketData.assets.find(a => a.name === assetId);
                     if (!asset) return null;
                     const isEnabled = enabledAssets.has(assetId);
-                    const displayName = ASSET_INFO[assetId]?.name || assetId;
+                    
+                    // スマホならカッコ以降を削除して短くする
+                    let displayName = ASSET_INFO[assetId]?.name || assetId;
+                    if (isMobile) {
+                      displayName = displayName.split(' (')[0]; 
+                    }
+
+                    // スマホなら2列レイアウト用のスタイルを適用
+                    const rowStyle = isMobile ? 
+                      { ...styles.assetRow, gridTemplateColumns: '1fr 70px' } : 
+                      styles.assetRow;
 
                     return (
-                      <div key={assetId} style={styles.assetRow}>
-                        
-                        {/* 1. 名前エリア (固定幅) */}
+                      <div key={assetId} style={rowStyle}>
+                        {/* 1. 名前エリア */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden' }}>
                           <input 
                             type="checkbox" 
@@ -484,21 +416,23 @@ const App = () => {
                           </span>
                         </div>
 
-                        {/* 2. スライダー (可変幅) */}
-                        <input
-                          type="range" min="0" max="100" step="1"
-                          disabled={!isEnabled}
-                          value={userWeights[assetId] || 0}
-                          onChange={(e) => handleWeightChange(assetId, e.target.value)}
-                          style={{ 
-                            width: '100%', 
-                            accentColor: group.color, 
-                            opacity: isEnabled ? 1 : 0.3,
-                            cursor: isEnabled ? 'pointer' : 'not-allowed'
-                          }}
-                        />
+                        {/* 2. スライダー (スマホなら非表示) */}
+                        {!isMobile && (
+                          <input
+                            type="range" min="0" max="100" step="1"
+                            disabled={!isEnabled}
+                            value={userWeights[assetId] || 0}
+                            onChange={(e) => handleWeightChange(assetId, e.target.value)}
+                            style={{ 
+                              width: '100%', 
+                              accentColor: group.color, 
+                              opacity: isEnabled ? 1 : 0.3,
+                              cursor: isEnabled ? 'pointer' : 'not-allowed'
+                            }}
+                          />
+                        )}
 
-                        {/* 3. 数値入力 (固定幅) */}
+                        {/* 3. 数値入力 */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', justifyContent: 'flex-end' }}>
                           <input 
                             type="number"
@@ -521,16 +455,16 @@ const App = () => {
         {/* 右: チャート */}
         <div style={styles.chartPanel}>
           <h3 style={styles.sectionTitle}>効率的フロンティア</h3>
-          <ResponsiveContainer width="100%" height={500}>
+          <ResponsiveContainer width="100%" height={isMobile ? 300 : 500}>
             <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
               <XAxis 
                 type="number" dataKey="risk" name="Risk" stroke="#94a3b8" 
-                label={{ value: 'リスク (標準偏差 %)', position: 'bottom', fill: '#94a3b8', offset: 0 }} 
+                label={{ value: 'リスク (%)', position: 'bottom', fill: '#94a3b8', offset: 0 }} 
               />
               <YAxis 
                 type="number" dataKey="return" name="Return" stroke="#94a3b8" 
-                label={{ value: '期待リターン (%)', angle: -90, position: 'left', fill: '#94a3b8' }} 
+                label={{ value: 'リターン (%)', angle: -90, position: 'left', fill: '#94a3b8' }} 
               />
               <Tooltip 
                 contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px' }}
@@ -538,20 +472,29 @@ const App = () => {
               />
               <Legend verticalAlign="top" height={36}/>
               <Scatter name="シミュレーション" data={simulationPoints} fill="#6366f1" fillOpacity={0.2} shape="circle" />
-              <Scatter name="現在の配分" data={[currentPortfolio]} fill="#fbbf24" shape="star" legendType="star" size={300} />
+              <Scatter 
+                name="現在の配分" 
+                data={[currentPortfolio]} 
+                fill="#fbbf24" 
+                shape="star" 
+                legendType="star" 
+                size={300} 
+              />
             </ScatterChart>
           </ResponsiveContainer>
         </div>
       </div>
 
-      {/* --- 個別資産の統計カードエリア --- */}
-      <h2 style={{ marginTop: '3rem', marginBottom: '1.5rem', textAlign: 'center', borderTop: '1px solid #334155', paddingTop: '2rem' }}>個別銘柄の統計データ (過去5年)</h2>
       <div style={styles.assetStatsGrid}>
         {Object.entries(ASSET_GROUPS).map(([groupKey, group]) => (
           group.ids.map(assetId => {
             const asset = marketData.assets.find(a => a.name === assetId);
             if (!asset) return null;
             const info = ASSET_INFO[assetId] || { name: assetId, ticker: assetId };
+            
+            // スマホなら短くする
+            const displayName = info.name;
+            
             const risk = asset.risk * 100;
             const ret = asset.return * 100;
             const sharp = ret / risk;
@@ -559,7 +502,7 @@ const App = () => {
             return (
               <div key={assetId} style={{ ...styles.assetCard, borderTop: `3px solid ${group.color}` }}>
                 <div style={styles.assetCardHeader}>
-                  <span style={{ fontWeight: 'bold' }}>{info.name}</span>
+                  <span style={{ fontWeight: 'bold' }}>{displayName}</span>
                   <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{info.ticker}</span>
                 </div>
                 <div style={styles.assetCardRow}>
@@ -579,38 +522,37 @@ const App = () => {
           })
         ))}
       </div>
-        {/* 免責事項フッター */}
-        <footer style={styles.footer}>
-            <div style={{ maxWidth: '800px', margin: '0 auto' }}>
-            <h4 style={styles.footerTitle}>⚠️ 免責事項・ご利用上の注意</h4>
-            
+
+      <footer style={styles.footer}>
+        <div style={styles.footerContainer}>
+          <h4 style={styles.footerTitle}>⚠️ 免責事項・ご利用上の注意</h4>
+          <div style={styles.footerGrid}>
             <div style={styles.footerSection}>
-                <p style={styles.footerStrong}>【個人の趣味による実験的なツールです】</p>
-                <p>
-                本シミュレーターは、開発者が個人の趣味およびプログラミング学習の一環として作成したものであり、
+              <p style={styles.footerStrong}>【個人の趣味による実験的なツールです】</p>
+              <p>
+                本ツールは、開発者が個人の趣味およびプログラミング学習の一環として作成したものであり、
                 金融機関が提供するプロフェッショナルな投資ツールではありません。
                 計算ロジックにはバグや誤りが含まれる可能性があり、その正確性や完全性を一切保証しません。
-                </p>
+              </p>
             </div>
-
             <div style={styles.footerSection}>
-                <p style={styles.footerStrong}>【2020年〜2025年のデータ特有のバイアスについて】</p>
-                <p>
-                本ツールで使用しているデータは、<span style={{color: '#f87171'}}>2020年から2025年までの直近5年間</span>に限られています。
-                将来の運用成果を約束するものではありません。
-                </p>
+              <p>
+                使用データは<span style={{color: '#f87171'}}>直近5年間（2020-2025）</span>に限られます。
+                将来の成果を約束するものではありません。
+              </p>
             </div>
-
+          </div>
+          <div style={styles.footerBottom}>
             <p>
-                本ツールの利用によって生じたいかなる損害（金銭的損失、データの消失、精神的苦痛など）についても、開発者は一切の責任を負いません。
-                最終的な投資判断は、必ずご自身の責任において行ってください。
+              本ツールの利用によって生じたいかなる損害についても、開発者は一切の責任を負いません。
+              最終的な投資判断は、必ずご自身の責任において行ってください。
             </p>
-
-            <p style={{ marginTop: '2rem', fontSize: '0.7rem', opacity: 0.4 }}>
-                Data Source: Yahoo Finance API (2020-2025)
+            <p style={{ marginTop: '1rem', fontSize: '0.7rem', opacity: 0.4 }}>
+              Data Source: Yahoo Finance API / Algo: Modern Portfolio Theory
             </p>
-            </div>
-        </footer>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };
@@ -622,20 +564,25 @@ const styles = {
     background: '#0f172a',
     color: '#f1f5f9',
     fontFamily: '"Helvetica Neue", Arial, sans-serif',
-    padding: '2rem',
+    padding: '1rem',
   },
   header: {
     textAlign: 'center',
     marginBottom: '3rem',
   },
   title: {
-    fontSize: '2.5rem',
-    fontFamily: 'serif',
+    fontSize: '2rem',
+    fontFamily: 'sans-serif',
+    fontWeight: '800',
     marginBottom: '0.5rem',
+    background: 'linear-gradient(to right, #818cf8, #c084fc)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
   },
   subtitle: {
     color: '#94a3b8',
-    fontSize: '1rem',
+    fontSize: '0.9rem',
+    lineHeight: '1.5',
   },
   loading: {
     color: 'white',
@@ -649,7 +596,7 @@ const styles = {
   },
   statsGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
     gap: '1rem',
     marginBottom: '2rem',
     maxWidth: '1200px',
@@ -657,7 +604,7 @@ const styles = {
   },
   mainGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
     gap: '2rem',
     maxWidth: '1400px',
     margin: '0 auto',
@@ -670,10 +617,10 @@ const styles = {
   },
   chartPanel: {
     background: '#1e293b',
-    padding: '1.5rem',
+    padding: '1rem',
     borderRadius: '1rem',
     border: '1px solid #334155',
-    minHeight: '500px',
+    minHeight: '350px',
   },
   sectionTitle: {
     marginTop: 0,
@@ -687,6 +634,7 @@ const styles = {
     overflowY: 'auto',
     paddingRight: '0.5rem',
   },
+  // PC用デフォルト (スマホの場合はJS側で上書き)
   assetRow: {
     display: 'grid',
     gridTemplateColumns: '220px 1fr 70px', 
@@ -747,10 +695,9 @@ const styles = {
     background: '#334155',
     margin: '1.5rem 0',
   },
-  // --- 個別資産カード用スタイル ---
   assetStatsGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
     gap: '1rem',
     maxWidth: '1400px',
     margin: '0 auto',
@@ -761,7 +708,7 @@ const styles = {
     borderRadius: '0.5rem',
     padding: '1rem',
     border: '1px solid #334155',
-    fontSize: '0.9rem',
+    fontSize: '0.85rem',
   },
   assetCardHeader: {
     display: 'flex',
@@ -769,6 +716,8 @@ const styles = {
     marginBottom: '0.75rem',
     borderBottom: '1px solid #334155',
     paddingBottom: '0.5rem',
+    height: '3em',
+    justifyContent: 'center',
   },
   assetCardRow: {
     display: 'flex',
@@ -776,14 +725,13 @@ const styles = {
     marginBottom: '0.25rem',
     color: '#cbd5e1',
   },
-// --- フッター ---
+  // フッター
   footer: {
     marginTop: '5rem',
-    marginLeft: '-2rem',
-    marginRight: '-2rem',
-    marginBottom: '-2rem',
-    
-    padding: '3rem 2rem',
+    marginLeft: '-1rem',
+    marginRight: '-1rem',
+    marginBottom: '-1rem',
+    padding: '3rem 1.5rem',
     background: '#1e293b',
     borderTop: '1px solid #334155',
     color: '#94a3b8',
@@ -806,7 +754,7 @@ const styles = {
   },
   footerGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
     gap: '2rem',
     marginBottom: '2rem',
     textAlign: 'left',
