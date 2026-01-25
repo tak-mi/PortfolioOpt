@@ -1,0 +1,11 @@
+# 依存関係
+node_modules/
+/node_modules
+
+# ビルド成果物
+/build
+/dist
+
+# 環境変数など
+.env
+.DS_Store
