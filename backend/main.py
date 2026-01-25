@@ -7,58 +7,71 @@ from pypfopt import expected_returns, risk_models
 
 # --- 設定 ---
 TICKERS = {
-    "Stock_JP": "1321.T",    # 日経225
-    "Stock_Global": "ACWI",  # 全世界株
-    "Stock_US": "VOO",       # S&P500
-    "Bond_JP": "2510.T",     # 国内債
-    "Bond_Global": "BNDX",   # 海外債(ヘッジ有)
-    "Bond_US": "BND",        # 米国債
-    "Gold": "GLD", "Silver": "SLV", "Copper": "CPER",
-    "Platinum": "PPLT", "Palladium": "PALL",
-    "BTC_JPY": "BTC-JPY"     # ビットコイン
+    # --- 株式 (MAXIS) ---
+    "Stock_JP": "1348.T",
+    "Stock_Global": "2559.T",
+    "Stock_US": "2558.T",
+    
+    # --- 債券 (ヘッジなしで統一) ---
+    "Bond_JP": "2510.T",     # 国内債券
+    "Bond_Global": "2512.T", # 先進国債券 (ヘッジなし)
+    "Bond_US": "1655.T",     # ★変更: 米国債券 (iShares ヘッジなし)
+                             # ※MAXISには「米国債ヘッジなし」の定番がないためiShares(1655)を使用
+    
+    # --- 貴金属 ---
+    "Gold": "1540.T",
+    "Silver": "1542.T",
+    "Platinum": "1541.T",
+    "Palladium": "1543.T",
+    "Copper": "1693.T",
+    
+    "BTC_JPY": "BTC-JPY"
 }
 USDJPY_TICKER = "JPY=X"
-
-# JSONの出力先（Reactアプリが読み込めるpublicフォルダを指定）
-# ローカル開発時は 'public/data.json'、本番環境に合わせて調整してください
 OUTPUT_FILE = "public/data.json"
 
 def main():
     print("データを取得中...")
     all_tickers = list(TICKERS.values()) + [USDJPY_TICKER]
     
-    # データ取得（過去5年）
-    raw_data = yf.download(all_tickers, period="5y")['Close']
+    # 1. データ取得 (日次データ)
+    # auto_adjust=True で配当調整済みのデータを取得
+    raw_data = yf.download(all_tickers, period="5y", auto_adjust=True)['Close']
     
-    # 円建て変換ロジック
+    # 2. 円建てへの変換
     prices_jpy = pd.DataFrame()
     fx = raw_data[USDJPY_TICKER]
 
     for name, ticker in TICKERS.items():
-        # データが存在しない場合のガード
         if ticker not in raw_data.columns:
             continue
             
+        # 日本株や円建て資産はそのままでOK
         if ticker.endswith(".T") or ticker == "BTC-JPY":
             prices_jpy[name] = raw_data[ticker]
         else:
+            # ドル建て資産は円換算
             prices_jpy[name] = raw_data[ticker] * fx
 
     # 欠損値処理
     prices_jpy = prices_jpy.ffill().dropna()
 
-    print("統計データを計算中...")
-    # 年率換算の期待リターンと共分散行列を計算
-    mu = expected_returns.mean_historical_return(prices_jpy)
-    S = risk_models.sample_cov(prices_jpy)
+    # ★★★ ここが修正ポイント ★★★
+    print("データを月次リサンプリング中...")
+    # 'ME' (Month End) で月末時点のデータだけを抜き出す
+    monthly_prices = prices_jpy.resample('ME').last()
 
-    # --- JSON生成 ---
-    # React側で使いやすい形式に整形
+    print("統計データを計算中 (月次ベース)...")
+    # 3. 統計計算
+    # frequency=12 を指定して「これは月次データですよ（年12回）」と教える
+    mu = expected_returns.mean_historical_return(monthly_prices, frequency=12)
+    S = risk_models.sample_cov(monthly_prices, frequency=12)
+
+    # --- JSON生成 (以下は変更なし) ---
     assets_data = []
     asset_names = list(mu.index)
     
     for asset in asset_names:
-        # アセットのタイプ判定（簡易的）
         asset_type = 'bond' if 'Bond' in asset else 'stock'
         if asset in ['Gold', 'Silver', 'Copper', 'Platinum', 'Palladium']:
             asset_type = 'commodity'
@@ -68,18 +81,17 @@ def main():
         assets_data.append({
             "name": asset,
             "type": asset_type,
-            "return": mu[asset],          # 年率リターン
-            "risk": np.sqrt(S.loc[asset, asset]) # 年率リスク(標準偏差)
+            "return": mu[asset],
+            "risk": np.sqrt(S.loc[asset, asset])
         })
 
     output = {
         "last_updated": pd.Timestamp.now().isoformat(),
         "assets": assets_data,
-        "covariance_matrix": S.values.tolist(), # 2次元配列
-        "tickers_order": asset_names # 行列の並び順
+        "covariance_matrix": S.values.tolist(),
+        "tickers_order": asset_names
     }
 
-    # 保存
     os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
     with open(OUTPUT_FILE, "w") as f:
         json.dump(output, f, indent=2)
